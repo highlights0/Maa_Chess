@@ -9,6 +9,8 @@ import io.mockk.justRun
 import io.mockk.mockk
 import io.mockk.slot
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -97,7 +99,8 @@ class ProcessServiceConnectorBehaviorTest {
         registry: BootstrapRegistry,
         private val logFile: File,
         timeoutMs: Long,
-    ) : ProcessServiceConnectorBackend(spawner, registry) {
+        dispatcher: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(1),
+    ) : ProcessServiceConnectorBackend(spawner, registry, dispatcher) {
         override val backend = RemoteBackend.ROOT
         override val eventPrefix = "FAKE"
         override val processNameSuffix = "fake"
@@ -167,6 +170,25 @@ class ProcessServiceConnectorBehaviorTest {
             assertTrue(callbacks.awaitConnected())
             return recipient
         }
+    }
+
+    @Test
+    fun immediateSpawnFailure_isDeliveredAfterLaunchRegistration() {
+        val failure = IllegalStateException("launcher missing")
+        val spawner = FakeSpawner().apply { spawnError = failure }
+        val registry = FakeRegistry()
+        val callbacks = RecordingCallbacks()
+        val connector = FakeConnector(spawner, registry, logFile, 300L, Dispatchers.Unconfined).apply {
+            initialize(mockk<Context>(relaxed = true), logFile.parentFile!!)
+        }
+
+        connector.connect(callbacks)
+
+        assertEquals(listOf(failure), callbacks.errors)
+        assertEquals(1, spawner.spawnCalls.get())
+        assertTrue(registry.pending.isEmpty())
+        assertFalse(connector.isConnecting)
+        assertEquals(0, spawner.killCount())
     }
 
     @Test
