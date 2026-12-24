@@ -34,8 +34,8 @@ object MaaApi {
     const val USER_AGREEMENT_URL =
         "https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/dev-v2/terms-of-service.md"
 
-    // MaaMeow 静态 API 基础地址
-    const val MAA_CHESS_ANNOUNCEMENT_BASE = "https://raw.githubusercontent.com/highlights0/Maa_Chess/android/maameow-foundation/android-app/app/src/main/assets/announcement/"
+    // 公告随 main 主线维护，网络不可用时使用 APK 内置公告。
+    const val MAA_CHESS_ANNOUNCEMENT_BASE = "https://raw.githubusercontent.com/highlights0/Maa_Chess/main/android-app/app/src/main/assets/announcement/"
 
     // MaaMeow 公告
     const val ANNOUNCEMENT_ZH = "${MAA_CHESS_ANNOUNCEMENT_BASE}announcement_zh.md"

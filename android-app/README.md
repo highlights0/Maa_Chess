@@ -10,6 +10,8 @@ Maa_Chess 的 Android 原生应用。该工程直接基于 [Aliothmoon/MAA-Meow]
 
 ## 当前改造内容
 
+- 维护分支：`main`，与 Python 工具共用主线；Android 构建、测试及发布产物校验均以 `main` 为准。
+
 - 应用名称：Maa_Chess。
 - Android applicationId：`com.highlights0.maachess`。
 - Kotlin namespace 暂时保留为 `com.aliothmoon.maameow`，避免一次性重命名 AIDL 和全部源文件。
@@ -18,7 +20,7 @@ Maa_Chess 的 Android 原生应用。该工程直接基于 [Aliothmoon/MAA-Meow]
 - 后台模式复用 MAA-Meow 的虚拟显示和远端启动服务；已运行于主屏的游戏会尝试移入目标虚拟显示器。
 - 天天象棋包名：`com.tencent.qqgame.xq`，可在设置中覆盖。
 - APK 检查和下载固定使用 `highlights0/Maa_Chess` 的 GitHub Release，启动时不再检查上游明日方舟资源。正式通道仅接收正式 Release，测试通道也接收预览版；新发布版本附带 `output-metadata.json`，使用 APK 的 versionCode 判断是否更新，旧 Release 无元数据时才比较标签。
-- 设置和中英文公告提供「MAA自动下象棋」QQ 交流群，群号 1130135731；远程公告读取当前 Android 开发分支，网络不可用时使用新版内置公告。
+- 设置和中英文公告提供「MAA自动下象棋」QQ 交流群，群号 1130135731；远程公告读取 `main` 分支，网络不可用时使用新版内置公告。旧 Android 分支保留以兼容已发布 APK 的公告地址，新版 APK 使用主线地址。
 - 天天象棋后台显示初始分辨率：900×1600，240 DPI。
 - 已加入 ONNX Runtime Android，nano-v3 模型随 APK 分发，首次运行离线安装到应用私有目录并进行 SHA-256 校验；不再要求手机访问模型站点。
 - 棋盘识别入口：后台从虚拟显示采帧，前台经无障碍服务截图；由可见纵横线、9×10 间距与河界断线自动定位棋盘。每帧检查网格，稳定布局复用完全相同的坐标，布局变化后重定位。屏幕尺寸相同不再视为旧坐标有效的依据。棋盘展示中文棋子名、FEN 和不确定位置。

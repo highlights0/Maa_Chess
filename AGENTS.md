@@ -4,7 +4,7 @@
 
 ## 工程原则
 
-1. **Android App 是当前主线。** 主要交付是可安装的 Maa_Chess APK；Python 工具保留为开发、校准和离线算法工具。
+1. **Android App 是当前主线，代码统一在 `main` 分支维护。** 主要交付是可安装的 Maa_Chess APK；Python 工具保留为开发、校准和离线算法工具，Pull Request 合并目标统一为 `main`。
 2. MAA-Meow 是 Android 基础工程，允许直接复用和修改其 UI、设备管理、Shizuku / Root、后台虚拟显示、Surface / 输入桥接、MAA Core 库装载、日志和任务生命周期。
 3. 复用 MAA-Meow 必须遵守 AGPL-3.0：保留 LICENSE、版权和第三方声明；分发衍生版本时提供对应完整源代码。
 4. **不要把 Arknights 的 AsstAppendTask 任务类型当作象棋任务。** 象棋任务必须由本项目自己的 MaaFramework pipeline / custom action 和 Xiangqi Core 承担。

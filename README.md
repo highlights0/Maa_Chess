@@ -6,6 +6,8 @@
 
 **Android 原生 App 是主线。** 直接复用 MAA-Meow 已有的设备管理、Shizuku / Root 权限服务、后台虚拟显示、Surface 画面桥接、定向输入和任务生命周期，不再平行重写这些基础设施。
 
+代码统一在 `main` 分支维护，Android App 与 Python 工具共用该主线；Pull Request 合并目标为 `main`，推送后运行 Android 与 Python CI。原 Android 分支仅保留已发布客户端的公告地址兼容，不再用于日常开发。
+
 首期场景：
 - 标准对局。
 - 残局闯关。

@@ -3,7 +3,7 @@ name: Android 构建与测试
 on:
   push:
     branches:
-      - android/maameow-foundation
+      - main
   pull_request:
     branches:
       - main
