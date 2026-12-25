@@ -1,6 +1,7 @@
 package com.aliothmoon.maameow.domain.models
 
 import com.aliothmoon.maameow.constant.OFFICIAL_SHIZUKU_PACKAGE
+import com.aliothmoon.maameow.domain.xiangqi.XiangqiDifficulty
 import com.aliothmoon.preferences.PrefKey
 import com.aliothmoon.preferences.PrefSchema
 import kotlinx.serialization.Serializable
@@ -15,6 +16,9 @@ data class AppSettings(
 
     @PrefKey(default = "BACKGROUND")
     val runMode: String = "BACKGROUND",
+
+    @PrefKey(default = XiangqiDifficulty.DEFAULT)
+    val xiangqiDifficulty: String = XiangqiDifficulty.DEFAULT,
 
     @PrefKey(default = "GITHUB")
     val updateSource: String = "GITHUB",

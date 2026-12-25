@@ -79,12 +79,14 @@ import com.aliothmoon.maameow.R
 import com.aliothmoon.maameow.constant.DefaultDisplayConfig
 import com.aliothmoon.maameow.data.preferences.AppSettingsManager
 import com.aliothmoon.maameow.domain.models.RunMode
+import com.aliothmoon.maameow.domain.xiangqi.XiangqiDifficulty
 import com.aliothmoon.maameow.domain.xiangqi.XiangqiModelStatus
 import com.aliothmoon.maameow.domain.xiangqi.XiangqiNanoV3Recognizer
 import com.aliothmoon.maameow.domain.xiangqi.XiangqiMove
 import com.aliothmoon.maameow.domain.xiangqi.xiangqiPieceName
 import com.aliothmoon.maameow.domain.service.MaaCompositionService
 import com.aliothmoon.maameow.presentation.components.MaaWindowInsets
+import com.aliothmoon.maameow.presentation.components.SelectableChipGroup
 import com.aliothmoon.maameow.presentation.state.PreviewPointerSlots
 import com.aliothmoon.maameow.presentation.view.background.viewToVirtualDisplay
 import com.aliothmoon.maameow.presentation.viewmodel.BackgroundTaskViewModel
@@ -98,6 +100,52 @@ import kotlin.math.sin
 private const val XIANGQI_CLIENT_TYPE = "Xiangqi"
 
 @Composable
+private fun XiangqiDifficultySelector(
+    difficulty: XiangqiDifficulty,
+    enabled: Boolean,
+    compact: Boolean,
+    onChange: (XiangqiDifficulty) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val options = listOf(
+        XiangqiDifficulty.BEGINNER to stringResource(R.string.xiangqi_difficulty_beginner),
+        XiangqiDifficulty.EASY to stringResource(R.string.xiangqi_difficulty_easy),
+        XiangqiDifficulty.STANDARD to stringResource(R.string.xiangqi_difficulty_standard),
+        XiangqiDifficulty.STRONG to stringResource(R.string.xiangqi_difficulty_strong),
+        XiangqiDifficulty.MAXIMUM to stringResource(R.string.xiangqi_difficulty_maximum),
+    )
+    val label = stringResource(R.string.xiangqi_difficulty, options.first { it.first == difficulty }.second)
+    if (compact) {
+        TextButton(onClick = { expanded = !expanded }, enabled = enabled) {
+            Text(label)
+            Spacer(Modifier.width(8.dp))
+            Text(stringResource(if (expanded) R.string.xiangqi_difficulty_collapse else R.string.xiangqi_difficulty_change))
+        }
+    }
+    if (!compact || expanded) {
+        SelectableChipGroup(
+            label = if (compact) "" else label,
+            selectedValue = difficulty,
+            options = options,
+            enabled = enabled,
+            onSelected = {
+                expanded = false
+                if (enabled && it != difficulty) onChange(it)
+            },
+        )
+        Text(
+            text = if (difficulty.maximumCandidateRank > 1) {
+                stringResource(R.string.xiangqi_difficulty_varied, difficulty.moveTimeMs, difficulty.maximumCandidateRank)
+            } else {
+                stringResource(R.string.xiangqi_difficulty_best, difficulty.moveTimeMs)
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
 fun XiangqiTaskView(
     viewModel: BackgroundTaskViewModel,
     isActivePage: () -> Boolean = { true },
@@ -106,6 +154,7 @@ fun XiangqiTaskView(
     val appSettings: AppSettingsManager = koinInject()
     val compositionService: MaaCompositionService = koinInject()
     val runMode by appSettings.runMode.collectAsStateWithLifecycle()
+    val difficulty by appSettings.xiangqiDifficulty.collectAsStateWithLifecycle()
     val displayResolution by compositionService.displayResolution.collectAsStateWithLifecycle()
     val gameStatus by viewModel.gameStatus.collectAsStateWithLifecycle()
     val gameOnDisplay by viewModel.gameOnDisplay.collectAsStateWithLifecycle()
@@ -449,8 +498,16 @@ fun XiangqiTaskView(
                     val ready = modelStatus == XiangqiModelStatus.Ready && viewModel.xiangqiEngineSupported &&
                         ((runMode == RunMode.BACKGROUND && gameOnDisplay) ||
                             (runMode == RunMode.FOREGROUND && accessibilityConnected && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R))
-                    val busy = recognition.isRecognizing || recognition.isAnalyzing || recognition.isExecutingMove ||
-                        recognition.isAutoPlaying || recognition.isStoppingAutomation
+                    val busy = recognition.isBusy
+                    XiangqiDifficultySelector(
+                        difficulty = difficulty,
+                        enabled = recognition.canChangeDifficulty,
+                        compact = floatingPanel,
+                        onChange = viewModel::onSetXiangqiDifficulty,
+                    )
+                    if (recognition.difficultySaveFailed) {
+                        Text(stringResource(R.string.xiangqi_difficulty_save_error), color = MaterialTheme.colorScheme.error)
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             enabled = ready && !busy && !recognition.inputUnverified,
@@ -536,7 +593,7 @@ fun XiangqiTaskView(
                     }
                     recognition.result?.let { result ->
                         val displayedAnalysis = recognition.analysis?.takeIf {
-                            !recognition.boardChanged && !recognition.inputUnverified &&
+                            it.difficulty == difficulty && !recognition.boardChanged && !recognition.inputUnverified &&
                                 recognition.historyError == null && selectedSide == it.side.toString()
                         }
                         val suggestedMove = displayedAnalysis?.let {
@@ -638,10 +695,8 @@ fun XiangqiTaskView(
                                 )
                             }
                             Button(
-                                enabled = selectedSide == result.playerSide.toString() && !recognition.boardChanged && !recognition.isAutoPlaying && !recognition.isStoppingAutomation &&
-                                    recognition.historyError == null &&
-                                    viewModel.xiangqiEngineSupported && !recognition.isAnalyzing &&
-                                    !recognition.isExecutingMove,
+                                enabled = selectedSide == result.playerSide.toString() && !recognition.boardChanged &&
+                                    !busy && recognition.historyError == null && viewModel.xiangqiEngineSupported,
                                 onClick = { selectedSide?.singleOrNull()?.let { viewModel.onAnalyzeXiangqiBoard(it) } },
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
@@ -658,6 +713,15 @@ fun XiangqiTaskView(
                                     text = stringResource(R.string.xiangqi_analysis_bestmove, analysis.bestMove),
                                     style = MaterialTheme.typography.titleMedium,
                                 )
+                                if (analysis.difficulty.multiPv > 1) {
+                                    Text(
+                                        stringResource(
+                                            R.string.xiangqi_difficulty_candidate,
+                                            analysis.candidateRank, analysis.candidateCount,
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
                                 if (floatingPanel) Text(stringResource(R.string.xiangqi_game_hint_help), style = MaterialTheme.typography.bodySmall)
                                 if (!floatingPanel || showBoardDetails) Text(
                                     text = stringResource(

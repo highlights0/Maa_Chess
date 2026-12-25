@@ -30,6 +30,7 @@ import com.aliothmoon.maameow.domain.models.RunDurationLimit
 import com.aliothmoon.maameow.domain.models.RunMode
 import com.aliothmoon.maameow.domain.models.UnlockCredential
 import com.aliothmoon.maameow.domain.models.VirtualDisplayBackend
+import com.aliothmoon.maameow.domain.xiangqi.XiangqiDifficulty
 import com.aliothmoon.maameow.utils.JsonUtils
 import com.aliothmoon.maameow.utils.i18n.LocaleBootstrap
 import kotlinx.coroutines.CompletableDeferred
@@ -173,6 +174,14 @@ class AppSettingsManager internal constructor(
         with(AppSettingsSchema) {
             context.dataStore.edit { it[runMode] = mode.name }
         }
+    }
+
+    val xiangqiDifficulty: StateFlow<XiangqiDifficulty> = setting {
+        XiangqiDifficulty.fromStored(it.xiangqiDifficulty)
+    }
+
+    suspend fun setXiangqiDifficulty(difficulty: XiangqiDifficulty) {
+        context.dataStore.edit { it[AppSettingsSchema.xiangqiDifficulty] = difficulty.storedValue }
     }
 
     // 更新源
