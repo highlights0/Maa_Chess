@@ -2,6 +2,7 @@ package com.aliothmoon.maameow.presentation.state
 
 import com.aliothmoon.maameow.domain.xiangqi.XiangqiRecognitionResult
 import com.aliothmoon.maameow.domain.xiangqi.XiangqiAnalysis
+import com.aliothmoon.maameow.domain.xiangqi.XiangqiDifficulty
 import com.aliothmoon.maameow.domain.xiangqi.XiangqiGameSession
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,8 +23,7 @@ internal fun requestXiangqiStop(
 
 internal fun correctAssumedXiangqiTurn(state: XiangqiRecognitionUiState, side: Char): XiangqiRecognitionUiState? {
     val result = state.result?.takeIf { it.isComplete } ?: return null
-    if (side !in "wb" || state.inputUnverified || state.isAutoPlaying || state.isStoppingAutomation ||
-        state.isRecognizing || state.isAnalyzing || state.isExecutingMove ||
+    if (side !in "wb" || state.inputUnverified || state.isBusy ||
         (state.detectedSide != null && !state.defaultRedTurn) ||
         (result.turnCue != null && result.turnCue.sideToMove != side)) return null
     return state.copy(session = XiangqiGameSession.snapshot(result.fenBoard!!, side), detectedSide = side,
@@ -51,4 +51,16 @@ data class XiangqiRecognitionUiState(
     val automationStatus: String? = null,
     val inputUnverified: Boolean = false,
     val boardChanged: Boolean = false,
-)
+    val isSavingDifficulty: Boolean = false,
+    val difficultySaveFailed: Boolean = false,
+) {
+    val isBusy: Boolean
+        get() = isRecognizing || isAnalyzing || isExecutingMove || isAutoPlaying ||
+            isAutoHinting || isStoppingAutomation || isSavingDifficulty
+
+    val canChangeDifficulty: Boolean get() = !isBusy && !inputUnverified
+
+    fun invalidateStaleAnalysis(difficulty: XiangqiDifficulty): XiangqiRecognitionUiState =
+        if (analysis == null || analysis.difficulty == difficulty) this
+        else copy(analysis = null, analysisError = null)
+}

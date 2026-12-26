@@ -49,6 +49,7 @@ import com.aliothmoon.maameow.domain.xiangqi.XiangqiNanoV3Recognizer
 import com.aliothmoon.maameow.domain.xiangqi.XiangqiRecognitionResult
 import com.aliothmoon.maameow.domain.xiangqi.screenPoint
 import com.aliothmoon.maameow.domain.xiangqi.PikafishAnalyzer
+import com.aliothmoon.maameow.domain.xiangqi.XiangqiDifficulty
 import com.aliothmoon.maameow.manager.RemoteServiceManager
 import com.aliothmoon.maameow.overlay.OverlayController
 import com.aliothmoon.maameow.presentation.state.BackgroundTaskState
@@ -104,6 +105,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
@@ -237,6 +239,12 @@ class BackgroundTaskViewModel(
         observeDefaultTaskSelection()
         observeGameStatus()
         viewModelScope.launch { xiangqiRecognizer.refreshModelStatus() }
+        viewModelScope.launch {
+            appSettingsManager.xiangqiDifficulty.collect { difficulty ->
+                // Also invalidate overlay routes after a settings restore.
+                _xiangqiRecognition.update { it.invalidateStaleAnalysis(difficulty) }
+            }
+        }
     }
 
     private fun observeGameStatus() {
@@ -798,7 +806,7 @@ class BackgroundTaskViewModel(
 
     private fun launchXiangqiOperation(name: String, automatic: Boolean = false, hintsOnly: Boolean = false, action: suspend (XiangqiTrace) -> Unit) {
         val trace = XiangqiTrace(name)
-        if (xiangqiJob?.isCompleted == false) {
+        if (xiangqiJob?.isCompleted == false || _xiangqiRecognition.value.isSavingDifficulty) {
             trace.event("blocked", "reason=busy")
             return
         }
@@ -1086,6 +1094,33 @@ class BackgroundTaskViewModel(
         }
     }
 
+    fun onSetXiangqiDifficulty(difficulty: XiangqiDifficulty) {
+        if (xiangqiJob?.isCompleted == false || !_xiangqiRecognition.value.canChangeDifficulty ||
+            difficulty == appSettingsManager.xiangqiDifficulty.value) return
+        xiangqiHintWatchJob?.cancel()
+        _xiangqiRecognition.update {
+            it.copy(isSavingDifficulty = true, difficultySaveFailed = false, analysis = null, analysisError = null)
+        }
+        viewModelScope.launch {
+            val trace = XiangqiTrace("difficulty")
+            try {
+                appSettingsManager.setXiangqiDifficulty(difficulty)
+                // A completed DataStore edit can precede publication to the shared settings flow.
+                checkNotNull(kotlinx.coroutines.withTimeoutOrNull(5_000L) {
+                    appSettingsManager.xiangqiDifficulty.first { it == difficulty }
+                })
+                trace.event("engine.difficulty", "level=${difficulty.storedValue}")
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                trace.failure("engine.difficulty", error)
+                _xiangqiRecognition.update { it.copy(difficultySaveFailed = true) }
+            } finally {
+                _xiangqiRecognition.update { it.copy(isSavingDifficulty = false) }
+            }
+        }
+    }
+
     fun onSetXiangqiTurn(side: Char) {
         val trace = XiangqiTrace("turn-correction")
         val corrected = if (xiangqiJob?.isCompleted == false) null else correctAssumedXiangqiTurn(_xiangqiRecognition.value, side)
@@ -1109,10 +1144,13 @@ class BackgroundTaskViewModel(
         val session = XiangqiGameSession.reconnect(state.session, recognized.rows, side) ?: error("Unknown turn")
         _xiangqiRecognition.update { it.copy(isAnalyzing = true, analysisError = null, analysis = null,
             session = session, detectedSide = side) }
-        trace.event("engine.request", "side=$side historyKnown=${session.historyKnown} moves=${session.moves.size}")
         try {
-            val analysis = pikafishAnalyzer.analyze(session, trace)
-            trace.event("engine.result", "move=${analysis.bestMove} depth=${analysis.depth} score=${analysis.score}")
+            appSettingsManager.awaitLoaded()
+            val difficulty = appSettingsManager.xiangqiDifficulty.value
+            trace.event("engine.request", "side=$side historyKnown=${session.historyKnown} moves=${session.moves.size} level=${difficulty.storedValue}")
+            val analysis = pikafishAnalyzer.analyze(session, difficulty = difficulty, trace = trace)
+            check(analysis.difficulty == appSettingsManager.xiangqiDifficulty.value) { "Engine difficulty changed during analysis" }
+            trace.event("engine.result", "move=${analysis.bestMove} depth=${analysis.depth} score=${analysis.score} rank=${analysis.candidateRank}")
             _xiangqiRecognition.update { it.copy(analysis = analysis) }
         } finally { _xiangqiRecognition.update { it.copy(isAnalyzing = false) } }
     }
@@ -1241,6 +1279,7 @@ class BackgroundTaskViewModel(
         val session = state.session ?: error("Unknown position")
         val move = XiangqiMove.parse(analysis.bestMove, before.rows, analysis.side) ?: error("Invalid move")
         check(!state.inputUnverified && !state.boardChanged && session.side == before.playerSide &&
+            analysis.difficulty == appSettingsManager.xiangqiDifficulty.value && analysis.side == session.side &&
             session.rows == before.rows && session.positionCommand == analysis.positionCommand &&
             XiangqiRules.isLegal(before.rows, session.side, move)) { "Stale or unsafe recommendation" }
         _xiangqiRecognition.update { it.copy(isExecutingMove = true, moveError = null, moveVerified = false,
@@ -1266,6 +1305,8 @@ class BackgroundTaskViewModel(
                 val to = move.to.screenPoint(targetCalibration, before.redAtTopOnScreen)
                 trace.event("input.coordinates", "mode=$mode capture=${before.calibration.sourceWidth}x${before.calibration.sourceHeight} target=${targetCalibration.sourceWidth}x${targetCalibration.sourceHeight} display=$geometry from=$from to=$to move=${move.iccs}")
                 currentCoroutineContext().ensureActive()
+                check(analysis.difficulty == appSettingsManager.xiangqiDifficulty.value &&
+                    _xiangqiRecognition.value.analysis == analysis) { "Recommendation changed before input" }
                 _xiangqiRecognition.update { it.copy(inputUnverified = true) }
                 if (mode == RunMode.FOREGROUND) {
                     AccessibilityHelperService.tapGameMove(pkg ?: error("Xiangqi package missing"), from.x, from.y, to.x, to.y, trace)

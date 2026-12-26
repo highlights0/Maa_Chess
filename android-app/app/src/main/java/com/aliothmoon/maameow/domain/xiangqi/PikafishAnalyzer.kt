@@ -1,7 +1,9 @@
 package com.aliothmoon.maameow.domain.xiangqi
 
 import android.content.Context
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -10,15 +12,6 @@ import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
-
-data class XiangqiAnalysis(
-    val side: Char,
-    val bestMove: String,
-    val depth: Int?,
-    val score: String?,
-    val variation: List<String>,
-    val positionCommand: String,
-)
 
 /** Runs the pinned arm64 release from Android's executable native-library directory. */
 class PikafishAnalyzer(context: Context) : AutoCloseable {
@@ -37,69 +30,68 @@ class PikafishAnalyzer(context: Context) : AutoCloseable {
 
     val isSupported: Boolean get() = binary.isFile
 
-    suspend fun analyze(session: XiangqiGameSession, trace: XiangqiTrace = XiangqiTrace("engine")): XiangqiAnalysis = withContext(Dispatchers.IO) {
+    suspend fun analyze(
+        session: XiangqiGameSession,
+        difficulty: XiangqiDifficulty = XiangqiDifficulty.STANDARD,
+        trace: XiangqiTrace = XiangqiTrace("engine"),
+    ): XiangqiAnalysis = withContext(Dispatchers.IO) {
         val legal = XiangqiRules.legalMoves(session.rows, session.side).map { it.iccs }.toSet()
         require(legal.isNotEmpty()) { "No legal moves remain" }
         mutex.withLock {
             try {
-                start()
-                trace.event("engine.ready", "localLegalMoves=${legal.size}")
-                send("ucinewgame")
-                send("isready")
-                waitFor("readyok", 10_000)
-                send(session.positionCommand)
-                send("d")
-                send("isready")
-                var engineFen: String? = null
-                val verifyDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-                while (true) {
-                    val line = readLine(verifyDeadline)
-                    if (line.startsWith("info string CRITICAL ERROR")) throw IOException(line)
-                    if (line.startsWith("Fen: ")) engineFen = line.removePrefix("Fen: ")
-                    if (line == "readyok") break
-                }
-                require(engineFen?.split(' ')?.take(2) == listOf(XiangqiRules.board(session.rows), session.side.toString())) {
-                    "Engine history does not match the observed board"
-                }
-                send("go perft 1")
-                val engineLegal = mutableSetOf<String>()
-                while (true) {
-                    val line = readLine(verifyDeadline)
-                    Regex("^([a-i][0-9][a-i][0-9]): ").find(line)?.let { engineLegal += it.groupValues[1] }
-                    if (line.startsWith("Nodes searched:")) break
-                    if (line.startsWith("info string CRITICAL ERROR")) throw IOException(line)
-                }
-                require(engineLegal == legal) { "Local and engine legal moves disagree" }
-                trace.event("engine.position-verified", "legalMoves=${engineLegal.size} fen=$engineFen")
-                send("go movetime 1000")
-                var depth: Int? = null
-                var score: String? = null
-                var variation = emptyList<String>()
-                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(12)
-                while (true) {
-                    val line = readLine(deadline)
-                    if (line.startsWith("info string CRITICAL ERROR")) throw IOException(line)
-                    if (line.startsWith("info ")) {
-                        Regex("\\bdepth (\\d+)").find(line)?.groupValues?.get(1)?.toIntOrNull()?.let { depth = it }
-                        Regex("\\bscore (cp|mate) (-?\\d+)").find(line)?.let {
-                            score = "${it.groupValues[1]} ${it.groupValues[2]}"
-                        }
-                        val pv = line.substringAfter(" pv ", "")
-                        if (pv.isNotEmpty()) variation = pv.split(' ')
-                    }
-                    if (line.startsWith("bestmove ")) {
-                        val move = line.split(' ').getOrNull(1) ?: throw IOException("Missing bestmove")
-                        require(move in legal) { "Engine returned an illegal move" }
-                        return@withLock XiangqiAnalysis(session.side, move, depth, score, variation, session.positionCommand)
-                    }
-                }
-                @Suppress("UNREACHABLE_CODE")
-                throw IOException("Missing bestmove")
+                // Interrupt a pending queue read on stop, including the five-second search.
+                runInterruptible { analyzeLocked(session, difficulty, legal, trace) }
             } catch (error: Exception) {
-                trace.failure("engine", error)
+                // An interrupted UCI stream can still contain an old bestmove.
                 close()
+                if (error !is CancellationException) trace.failure("engine", error)
                 throw error
             }
+        }
+    }
+
+    private fun analyzeLocked(
+        session: XiangqiGameSession,
+        difficulty: XiangqiDifficulty,
+        legal: Set<String>,
+        trace: XiangqiTrace,
+    ): XiangqiAnalysis {
+        start()
+        trace.event("engine.ready", "localLegalMoves=${legal.size}")
+        send("ucinewgame")
+        send("isready")
+        waitFor("readyok", 10_000)
+        send(session.positionCommand)
+        send("d")
+        send("isready")
+        var engineFen: String? = null
+        val verifyDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        while (true) {
+            val line = readLine(verifyDeadline)
+            if (line.startsWith("info string CRITICAL ERROR")) throw IOException(line)
+            if (line.startsWith("Fen: ")) engineFen = line.removePrefix("Fen: ")
+            if (line == "readyok") break
+        }
+        require(engineFen?.split(' ')?.take(2) == listOf(XiangqiRules.board(session.rows), session.side.toString())) {
+            "Engine history does not match the observed board"
+        }
+        send("go perft 1")
+        val engineLegal = mutableSetOf<String>()
+        while (true) {
+            val line = readLine(verifyDeadline)
+            Regex("^([a-i][0-9][a-i][0-9]): ").find(line)?.let { engineLegal += it.groupValues[1] }
+            if (line.startsWith("Nodes searched:")) break
+            if (line.startsWith("info string CRITICAL ERROR")) throw IOException(line)
+        }
+        require(engineLegal == legal) { "Local and engine legal moves disagree" }
+        trace.event("engine.position-verified", "legalMoves=${engineLegal.size} fen=$engineFen")
+        return searchPikafish(session, difficulty, legal, ::send, ::readLine).also { analysis ->
+            trace.event(
+                "engine.skill",
+                "level=${difficulty.storedValue} movetimeMs=${difficulty.moveTimeMs} " +
+                    "multiPv=${difficulty.multiPv} selectedRank=${analysis.candidateRank} " +
+                    "candidateCount=${analysis.candidateCount}",
+            )
         }
     }
 

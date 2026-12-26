@@ -10,6 +10,7 @@ import com.aliothmoon.maameow.domain.models.AppSettingsSchema
 import com.aliothmoon.maameow.domain.models.CoreDataLocation
 import com.aliothmoon.maameow.domain.models.RemoteBackend
 import com.aliothmoon.maameow.domain.models.RunMode
+import com.aliothmoon.maameow.domain.xiangqi.XiangqiDifficulty
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
@@ -102,6 +103,26 @@ class AppSettingsColdStartTest {
             assertEquals(expected, settings.wakeUnlockType.value)
             assertEquals(AppSettingsManager.ThemeMode.WHITE, settings.themeMode.value)
         }
+    }
+
+    @Test
+    fun engineDifficultyDefaultsToStandardAndSurvivesReopeningTheStore() = runTest {
+        val store = FakePreferencesDataStore()
+        every { context.dataStore } returns store
+        val settings = AppSettingsManager(context, mockk(relaxed = true), backgroundScope)
+        settings.awaitLoaded()
+        assertEquals(XiangqiDifficulty.STANDARD, settings.xiangqiDifficulty.value)
+        for (level in XiangqiDifficulty.entries) {
+            settings.setXiangqiDifficulty(level)
+            runCurrent()
+            assertEquals(level, settings.xiangqiDifficulty.value)
+        }
+        val reopened = AppSettingsManager(context, mockk(relaxed = true), backgroundScope)
+        reopened.awaitLoaded()
+        assertEquals(XiangqiDifficulty.MAXIMUM, reopened.xiangqiDifficulty.value)
+        store.edit { it[AppSettingsSchema.xiangqiDifficulty] = "unsupported" }
+        runCurrent()
+        assertEquals(XiangqiDifficulty.STANDARD, reopened.xiangqiDifficulty.value)
     }
 
     @Test
